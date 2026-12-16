@@ -4,10 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "npm run build:widget && next build",
     "start": "next start",
     "lint": "eslint",
-    "build:chatbot-script": "esbuild widget/chatbot-script.js --bundle --minify --format=iife --target=es2017 --outfile=public/widget/chatbot-script.js"
+    "build:widget": "esbuild widget/chatbot-script.js --minify --target=es2017 --outfile=public/widget/chatbot-script.js",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.2.6",

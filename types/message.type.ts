@@ -39,6 +39,8 @@ export const BaseMessageSchema = z.object({
   accountId: z.string().optional(),
   visitorId: z.string().optional(),
   chatbotId: z.string().optional(),
+  /** When it was shown in the chat (ms), for timestamps under bubbles. */
+  sentAt: z.number().optional(),
   from: MessageFromSchema,
   type: TMessageType,
   status: TMessageStatus,

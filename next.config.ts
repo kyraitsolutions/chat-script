@@ -1,16 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   reactStrictMode: false,
-  images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "d451q7kfz4osw.cloudfront.net",
-      },
-    ],
-  },
+  // The app runs inside a small iframe on other websites: Next's dev badge would cover the launcher.
+  devIndicators: false,
 };
 
 export default nextConfig;

@@ -1,126 +1,105 @@
-"use clinet";
-import { ChatbotProvider, useChatbotContext } from "@/context/ChatbotContext";
-import React, { useEffect, useRef } from "react";
+"use client";
+
+import { useEffect, useRef } from "react";
+
+import { BASE_URL_API, VISITOR_INIT_COOLDOWN } from "@/constant/constant";
+import { useChatbotContext } from "@/context/ChatbotContext";
+import { getLastInitAt, getVisitorId, setLastInitAt } from "@/lib/visitor";
+import type { WidgetTheme } from "@/lib/theme";
 import ChatbotFooter from "./ChatbotFooter";
 import ChatbotHeader from "./ChatbotHeader";
-import ChatbotMain from "./ChatbotMain";
-import { TChatBotData } from "@/types/chat-bot.type";
 import ChatHome from "./ChatbotHome";
+import ChatbotMain from "./ChatbotMain";
 import ChatbotTabs from "./ChatbotTabs";
 import ChatMessagesLists from "./ChatMessagesLists";
-import { clearExpiredSessions } from "@/utils/chatbot/chatbotIndexDb";
-import { CookieUtils } from "@/utils/cookie-storage.utils";
-import { generateVisitorId } from "@/utils/generateVisitorId";
-import {
-  BASE_URL_API,
-  COOKIES_STORAGE_KEY,
-  VISITOR_INIT_COOLDOWN,
-} from "@/constant/constant";
 
 type ChatbotWindowProps = {
+  state: "open" | "closing";
+  animation: WidgetTheme["animation"];
   onClose: () => void;
-  chatbotData: TChatBotData | null;
-  accountId: string;
-  chatbotId: string;
+  fullscreen: boolean;
+  width: number;
+  maxHeight: number;
 };
 
-const ChatbotWindow = ({
-  onClose,
-  chatbotData,
-  accountId,
-  chatbotId,
-}: ChatbotWindowProps) => {
-  const { view } = useChatbotContext();
+const ChatbotWindow = ({ state, animation, onClose, fullscreen, width, maxHeight }: ChatbotWindowProps) => {
+  const { view, chatbotData, accountId, chatbotId, theme } = useChatbotContext();
   const submitRef = useRef<((msg: string) => void) | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
 
-  const handleSend = (message: string) => {
-    submitRef.current?.(message); // Call Main's submit with message
-  };
-
-  const initVisitor = async () => {
-    // await clearExpiredSessions();
-
-    const visitor = CookieUtils.getItem(COOKIES_STORAGE_KEY.VISITOR_ID);
-    const lastInitedAt = CookieUtils.getItem(COOKIES_STORAGE_KEY.LAST_INIT_AT);
-
-    if (
-      visitor &&
-      lastInitedAt &&
-      Date.now() - Number(lastInitedAt) < VISITOR_INIT_COOLDOWN
-    ) {
-      return;
-    }
-
-    let finalVisitorId = visitor;
-
-    if (!finalVisitorId) {
-      const visitorId = generateVisitorId();
-      CookieUtils.setItem(COOKIES_STORAGE_KEY.VISITOR_ID, visitorId);
-      finalVisitorId = visitorId;
-    }
-
-    await fetch(`${BASE_URL_API}/api/visitor/init`, {
+  // Let the visitor's arrival be counted (at most every couple of minutes).
+  useEffect(() => {
+    if (!accountId || !chatbotId) return;
+    if (Date.now() - getLastInitAt() < VISITOR_INIT_COOLDOWN) return;
+    setLastInitAt(Date.now());
+    fetch(`${BASE_URL_API}/api/visitor/init`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         accountId,
-        visitorId: finalVisitorId,
+        visitorId: getVisitorId(),
         platform: "chatbot",
-        identifiers: {
-          chatbotId,
-        },
+        identifiers: { chatbotId },
       }),
-    });
+    }).catch(() => undefined);
+  }, [accountId, chatbotId]);
 
-    CookieUtils.setItem(COOKIES_STORAGE_KEY.LAST_INIT_AT, Date.now());
-  };
-
+  // Move focus into the chat when it opens, for keyboard and screen-reader users.
   useEffect(() => {
-    initVisitor();
+    panelRef.current?.focus({ preventScroll: true });
   }, []);
 
   return (
-    <main className="sm:rounded-[20px] overflow-hidden shadow-lg h-screen sm:h-153.5 w-screen sm:w-100 min-w-76 flex flex-col sm:mb-2 bg-gray-50">
-      {/* chatbot top header  */}
-      <ChatbotHeader
-        theme={chatbotData?.theme || null}
-        name={chatbotData?.name || "Chatbot"}
-        onClose={onClose}
-      />
+    <section
+      ref={panelRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-label={chatbotData?.name || "Chat"}
+      data-state={state}
+      data-anim={animation}
+      data-full={fullscreen}
+      className="kc-window kyra-chat-window flex min-h-0 flex-col overflow-hidden bg-[#F8FAFC] outline-none"
+      style={
+        fullscreen
+          ? { width: "100%", height: "100%", flex: "1 1 auto" }
+          : {
+              width,
+              maxWidth: "100%",
+              flex: `0 1 ${maxHeight}px`,
+              borderRadius: theme.radius + 4,
+              boxShadow: "0 24px 60px -12px rgba(15,23,42,0.28), 0 0 0 1px rgba(15,23,42,0.06)",
+            }
+      }
+    >
+      <ChatbotHeader onClose={onClose} />
 
-      {/* chatbot main content (chatarea, homearea etc)  */}
-      <div className="flex-1 overflow-y-auto hide-scrollbar">
+      <div className="relative min-h-0 flex-1">
         {view === "home" && <ChatHome />}
-
-        {view === "chats" && (
-          <ChatMessagesLists chatbotId={chatbotId} accountId={accountId} />
-        )}
-
+        {view === "chats" && <ChatMessagesLists />}
         {view === "messages area" && (
-          <React.Fragment>
-            <ChatbotMain
-              theme={chatbotData?.theme || null}
-              config={chatbotData?.config || null}
-              submitRef={submitRef}
-              nodes={chatbotData?.flow?.nodes || []}
-              edges={chatbotData?.flow?.edges || []}
-              accountId={accountId}
-              chatbotId={chatbotId}
-            />
-          </React.Fragment>
+          <ChatbotMain
+            config={chatbotData?.config || null}
+            submitRef={submitRef}
+            nodes={chatbotData?.flow?.nodes || []}
+            edges={chatbotData?.flow?.edges || []}
+            accountId={accountId}
+            chatbotId={chatbotId}
+          />
         )}
       </div>
 
-      {/* bottom chatbot tabs (home, chat) or input type for message if message area there  */}
-      {view !== "messages area" && <ChatbotTabs />}
-
-      {/* chatbot footer (send message)  */}
-      {view === "messages area" && (
-        <ChatbotFooter onSend={handleSend} theme={chatbotData?.theme || null} />
+      {view === "messages area" ? (
+        <ChatbotFooter onSend={(m) => submitRef.current?.(m)} />
+      ) : (
+        <ChatbotTabs />
       )}
-    </main>
+
+      {theme.branding && (
+        <p className="kyra-chat-branding shrink-0 bg-white pb-2 text-center text-[11px] text-slate-400">
+          {theme.branding}
+        </p>
+      )}
+    </section>
   );
 };
 

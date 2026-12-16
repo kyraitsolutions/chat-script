@@ -1,43 +1,24 @@
 "use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
 import WebSocketClient from "@/config/websocketClient";
-import {
-  COOKIES_STORAGE_KEY,
-  WEBSOCKET_EVENTS,
-  WEBSOCKET_URL,
-} from "@/constant/constant";
+import { WEBSOCKET_EVENTS, WEBSOCKET_URL } from "@/constant/constant";
 import { useChatbotContext } from "@/context/ChatbotContext";
-import {
-  TChatBotData,
-  TChatbotEdge,
-  TChatbotNode,
-  TChatbotTheme,
-} from "@/types/chat-bot.type";
+import { getVisitorId } from "@/lib/visitor";
+import { TChatBotData, TChatbotEdge, TChatbotNode } from "@/types/chat-bot.type";
+import { TMessage } from "@/types/message.type";
 import { getSession, updateSession } from "@/utils/chatbot/chatbotIndexDb";
 import { executeNode } from "@/utils/chatbot/flow/executeNode";
-// import { detectFieldFromQuestion } from "@/utils/leadFieldMapper";
-import React, { useEffect, useRef, useState } from "react";
-import ChatbotMessage from "./ChatbotMessage";
-import { TMessage } from "@/types/message.type";
-import TypingIndicator from "../typingIndicator/TypingIndicator";
 import { resolveNextNode } from "@/utils/chatbot/flow/resolveNextNode";
-// import { saveMessagesToBackend } from "@/services/sendMessage";
-import { CookieUtils } from "@/utils/cookie-storage.utils";
-import { persistMessages } from "@/utils/persistMessage";
 import { generateMessageId } from "@/utils/generateMessageId";
-
-// type Message = {
-//   from: "bot" | "user";
-//   text: string;
-//   options?: {
-//     label: string;
-//     value: string;
-//   }[];
-//   optionHandles?: string[];
-// };
+import { detectFieldFromQuestion } from "@/utils/leadFieldMapper";
+import { persistMessages } from "@/utils/persistMessage";
+import TypingIndicator from "../typingIndicator/TypingIndicator";
+import ChatbotMessage from "./ChatbotMessage";
 
 type ChatbotMainProps = {
   submitRef: React.RefObject<((msg: string) => void) | null>;
-  theme: TChatbotTheme | null;
   config: TChatBotData["config"] | null;
   nodes: TChatbotNode[];
   edges: TChatbotEdge[];
@@ -52,415 +33,287 @@ export type Lead = {
   customFields: Record<string, string>;
 };
 
-const ChatbotMain: React.FC<ChatbotMainProps> = ({
-  submitRef,
-  nodes,
-  edges,
-  accountId,
-  theme,
-  config,
-  chatbotId,
-}) => {
-  const { activeSessionId, conversationId, setInputConfig } =
-    useChatbotContext();
+const EMPTY_LEAD: Lead = { name: "", email: "", phone: "", customFields: {} };
+
+const ChatbotMain: React.FC<ChatbotMainProps> = ({ submitRef, nodes, edges, accountId, config, chatbotId }) => {
+  const { activeSessionId, conversationId, setInputConfig, inputConfig, theme, setFlowStatus } = useChatbotContext();
   const wsRef = useRef<WebSocketClient | null>(null);
-  const sessionIdRef = useRef<string | null>(null);
-
-  const [loading, setLoading] = useState(false);
-  const [leadId, setLeadId] = useState<string | null>(null);
-  const endMessageAreaDivRef = useRef<HTMLDivElement | null>(null);
-  const [currentNodeId, setCurrentNodeId] = useState(() =>
-    nodes && nodes.length > 0 ? nodes[0].id : null,
-  );
-  const [typingIndicator, setTypingIndicator] = useState(false);
-
-  const [lead, setLead] = useState<Lead>({
-    name: "",
-    email: "",
-    phone: "",
-    customFields: {},
-  });
-
-  // Initialize first node messages
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const [messages, setMessages] = useState<TMessage[]>([]);
+  const [currentNodeId, setCurrentNodeId] = useState<string | null>(null);
+  const [typing, setTyping] = useState(false);
+  const [ready, setReady] = useState(false);
+  /** "After the visitor writes first": the flow waits for the first message. */
+  const [awaitingFirst, setAwaitingFirst] = useState(false);
+  const leadRef = useRef<Lead>(EMPTY_LEAD);
+  const leadIdRef = useRef<string | null>(null);
 
-  //handleShowUserMessage to add user message to show in UI
-  const handleShowUserMessage = async ({
-    msg,
-    replyId,
-    messageId,
-  }: {
-    msg?: string;
-    replyId?: string;
-    messageId?: string;
-  }) => {
-    const visitorId = CookieUtils.getItem(COOKIES_STORAGE_KEY.VISITOR_ID) || "";
-    const currentMessage = messages.find((m) => m.messageId === messageId);
+  const flowOptions = useMemo(
+    () => ({ showTyping: theme.showTyping, replyDelayMs: theme.replyDelayMs }),
+    [theme.showTyping, theme.replyDelayMs],
+  );
 
-    const messagePayload: TMessage = {
-      messageId: generateMessageId({
-        direction: "inbound",
-        platform: "chatbot",
-        type: "text",
-      }),
-      from: "user",
-      type: "text",
-      body: {
-        text: msg || "",
-      },
-      status: "delivered",
-      direction: "inbound",
-      platform: "chatbot",
-      ...(replyId && {
-        context: {
-          messageId,
-          message:
-            currentMessage?.type === "interactive"
-              ? currentMessage?.interactive?.body?.text
-              : "",
-        },
-      }),
-      ...(visitorId && { visitorId: String(visitorId) }),
-      ...(conversationId && { conversationId: String(conversationId) }),
-      ...(accountId && { accountId: String(accountId) }),
-    };
-
-    // UI
-    setMessages((prev) => [...prev, messagePayload]);
-
-    // BACKEND;
-    await persistMessages({
-      ...messagePayload,
-    });
-
-    return messagePayload;
-  };
-
-  // handleSendChatToServerViaWebsocket
-  // const handleSendChatToServerViaWebsocket = (
-  //   botReplyData: Message[],
-  //   userAnswer?: string,
-  // ) => {
-  //   const lastBotMessage = messages[messages.length - 1]; // last bot question
-  //   const detectedField = detectFieldFromQuestion(lastBotMessage.text);
-
-  //   // Send all prev chat to server via websocket and set lead
-  //   setLead((prev) => {
-  //     const updatedLead = { ...prev };
-  //     if (detectedField && detectedField in updatedLead) {
-  //       // Known field (name/email/phone)
-  //       updatedLead[detectedField as "name" | "email" | "phone"] =
-  //         userAnswer || "";
-  //     } else {
-  //       // Custom field
-  //       updatedLead.customFields = {
-  //         ...prev.customFields,
-  //         [lastBotMessage.text]: userAnswer || "",
-  //       };
-  //     }
-
-  //     return updatedLead;
-  //   });
-
-  //   setMessages((prev) => {
-  //     return [...prev, ...botReplyData];
-  //   });
-  // };
-
-  const handlePersistMessages = async (messages: TMessage[]) => {
-    const visitorId = CookieUtils.getItem(COOKIES_STORAGE_KEY.VISITOR_ID) || "";
-
-    if (messages?.length >= 2) {
-      for (let i = 0; i < messages.length; i++) {
+  /* ---------- Saving messages to the Kyra inbox ---------- */
+  const persist = useCallback(
+    async (list: TMessage[]) => {
+      const visitorId = getVisitorId();
+      for (const m of list) {
         await persistMessages({
-          ...messages[i],
-          chatbotId: chatbotId,
+          ...m,
+          chatbotId,
           accountId: String(accountId),
-          visitorId: String(visitorId),
-          conversationId: String(conversationId),
+          visitorId,
+          ...(conversationId ? { conversationId: String(conversationId) } : {}),
         });
       }
+    },
+    [accountId, chatbotId, conversationId],
+  );
 
-      return;
-    }
-
-    await persistMessages({
-      ...messages[0],
-      chatbotId: chatbotId,
-      accountId: String(accountId),
-      visitorId: String(visitorId),
-      conversationId: String(conversationId),
-    });
-  };
-
-  // handleUserReplyByBot to prepare bot replies
-  const handleUserReplyByBot = async ({
-    replyId,
-    msg,
-  }: {
-    replyId?: string;
-    msg?: string;
-  }) => {
-    // const outgoingEdge = getOutgoingEdge(edges);
-    // const matchedEdge = getMatchedEdge(outgoingEdge, sourceHandle); // fallback to first edge if no handle
-    // const nextNodeId = matchedEdge?.target;
-    // if (!nextNodeId) return;
-    // const nextNode = getNextNode(nodes, nextNodeId);
-    // if (!nextNode) return;
-    // await updateSession(activeSessionId!, {
-    //   currentNodeId: nextNodeId,
-    // });
-    // // Prepare bot replies
-    // const botReplyData: Message[] = nextNode?.data?.elements?.map((el) => {
-    //   if (el.type === "option") {
-    //     return {
-    //       from: "bot",
-    //       text: el.content || "",
-    //       options: el.choices?.map((c, i) => {
-    //         return {
-    //           label: c,
-    //           value: `${el.id}-choice-${i}`,
-    //         };
-    //       }),
-    //       optionHandles: el.choices?.map((_, i) => `${el.id}-choice-${i}`),
-    //     };
-    //   }
-    //   return { from: "bot", text: el.content || "" };
-    // });
-    // handleSendChatToServerViaWebsocket(botReplyData, msg);
-    // // Send all prev chat to server via websocket
-    // // setMessages((prev) => [...prev, ...botReplyData]);
-  };
-
-  // handleSend to send message
-  const handleSend = (msg: string) => {
-    if (!msg.trim() || !currentNodeId) return;
-    // // Add user message to show in UI
-    handleShowUserMessage({ msg });
-
-    const nextEdge = resolveNextNode({
-      edges,
-      currentNodeId,
-    });
-
-    if (nextEdge) {
+  const run = useCallback(
+    (nodeId: string, sourceHandle?: string) =>
       executeNode({
-        nodeId: String(nextEdge?.target),
+        nodeId,
         nodes,
         edges,
+        sourceHandle,
         setMessages,
-        setTypingIndicator,
+        setTypingIndicator: setTyping,
         setCurrentNodeId,
         setInputConfig,
-        onMessages: handlePersistMessages,
-      });
-    } else {
-      setInputConfig(null);
-    }
-  };
+        onMessages: persist,
+        ...flowOptions,
+      }),
+    [nodes, edges, setInputConfig, persist, flowOptions],
+  );
 
-  const handleButtonReply = async ({
-    replyId,
-    msg,
-    messageId,
-  }: {
-    replyId?: string;
-    msg?: string;
-    messageId?: string;
-  }) => {
-    console.log("replyId", replyId);
-    console.log("msg", msg);
-    console.log("messageId", messageId);
+  const addVisitorMessage = useCallback(
+    (text: string, context?: { messageId?: string; message?: string }) => {
+      const message: TMessage = {
+        messageId: generateMessageId({ direction: "inbound", platform: "chatbot", type: "text" }),
+        from: "user",
+        type: "text",
+        body: { text },
+        status: "delivered",
+        direction: "inbound",
+        platform: "chatbot",
+        sentAt: Date.now(),
+        ...(context && { context }),
+      };
+      setMessages((prev) => [...prev, message]);
+      void persist([message]);
+    },
+    [persist],
+  );
 
-    if (!replyId) return;
-    handleShowUserMessage({ replyId, msg, messageId });
-
-    const nextEdge = resolveNextNode({
-      edges,
-      sourceHandle: replyId,
+  /* ---------- Lead capture: answers to question steps go into the visitor's lead ---------- */
+  const sendLead = useCallback(() => {
+    const lead = leadRef.current;
+    const identifies = Boolean(lead.name || lead.email || lead.phone);
+    if (!identifies) return; // wait until we know who they are
+    const id = leadIdRef.current;
+    wsRef.current?.send({
+      event: id ? WEBSOCKET_EVENTS["Chatbot Lead Updated"] : WEBSOCKET_EVENTS["Chatbot Lead Created"],
+      data: { ...(id && { id }), accountId, source: { name: "chatbot" }, ...lead },
     });
+  }, [accountId]);
 
-    console.log("nextEdge", nextEdge);
+  const recordAnswer = useCallback(
+    (answer: string) => {
+      const node = nodes.find((n) => n.id === currentNodeId);
+      if (node?.data.type !== "question") return;
+      const { inputType, text } = node.data.payload.question;
+      const lead = { ...leadRef.current, customFields: { ...leadRef.current.customFields } };
+      const field =
+        inputType === "email" ? "email" : inputType === "phone" ? "phone" : detectFieldFromQuestion(text);
+      if (field === "name" || field === "email" || field === "phone") lead[field] = answer;
+      else lead.customFields[text || node.data.label || "Answer"] = answer;
+      leadRef.current = lead;
+      if (activeSessionId) void updateSession(activeSessionId, { lead });
+      sendLead();
+    },
+    [nodes, currentNodeId, activeSessionId, sendLead],
+  );
 
-    if (!nextEdge?.target) return;
+  /* ---------- Visitor actions ---------- */
+  const handleSend = useCallback(
+    (msg: string) => {
+      const text = msg.trim();
+      if (!text) return;
+      addVisitorMessage(text);
 
-    executeNode({
-      nodeId: nextEdge.target,
-      nodes,
-      edges,
-      setMessages,
-      setTypingIndicator,
-      setCurrentNodeId,
-      sourceHandle: replyId,
-      setInputConfig,
-      onMessages: handlePersistMessages,
-    });
-  };
-
-  const handleSetInitialMessage = () => {
-    const firstNode = nodes?.[0];
-    if (!firstNode) return [];
-
-    executeNode({
-      nodeId: firstNode.id,
-      nodes,
-      edges,
-      setMessages,
-      setTypingIndicator,
-      setCurrentNodeId,
-      setInputConfig,
-      onMessages: handlePersistMessages,
-    });
-  };
-
-  // const initSession = async () => {
-  //   setLoading(true);
-  //   sessionIdRef.current = activeSessionId;
-  //   const session = await getSession(activeSessionId!);
-  //   if (session && session?.messages && session?.messages.length > 0) {
-  //     setMessages(session?.messages || []);
-  //     setCurrentNodeId(session?.currentNodeId || null);
-  //     setLeadId(session?.leadId || null);
-  //     setLead(session?.lead as Lead);
-  //   } else {
-  //     setMessages([]);
-  //     handleSetInitialMessage();
-  //   }
-  // };
-
-  const initSession = async () => {
-    if (!activeSessionId) return;
-
-    setMessages([]);
-    setLoading(true);
-    sessionIdRef.current = activeSessionId;
-    const session = await getSession(activeSessionId);
-
-    if (session && session.messages && session.messages.length > 0) {
-      setMessages(session.messages);
-      setCurrentNodeId(session.currentNodeId || null);
-      // setLeadId(session.leadId || null);
-      // setLead(session.lead as Lead);
-    } else {
-      handleSetInitialMessage();
-    }
-
-    setLoading(false);
-  };
-
-  // Connect to websocket
-  useEffect(() => {
-    wsRef.current = new WebSocketClient(
-      `${WEBSOCKET_URL}?accountId=${accountId}`,
-    );
-
-    wsRef.current.connect(async (serverResponse) => {
-      if (serverResponse.event === WEBSOCKET_EVENTS["Chatbot Lead Created"]) {
-        setLeadId(serverResponse.data?.lead?._id);
-        await updateSession(activeSessionId!, {
-          leadId: serverResponse.data?.lead?._id,
-        });
+      if (awaitingFirst) {
+        setAwaitingFirst(false);
+        if (nodes[0]) void run(nodes[0].id);
+        else setInputConfig(null);
+        return;
       }
-    });
+      if (!currentNodeId) return;
+      recordAnswer(text);
+      const next = resolveNextNode({ edges, currentNodeId });
+      if (next?.target) void run(next.target);
+      else setInputConfig(null);
+    },
+    [addVisitorMessage, awaitingFirst, nodes, run, setInputConfig, currentNodeId, recordAnswer, edges],
+  );
 
-    return () => {
-      wsRef.current?.close();
-    };
-  }, []);
+  const handleButtonReply = useCallback(
+    ({ id, title, messageId }: { id: string; title: string; messageId: string }) => {
+      if (!id) return;
+      const source = messages.find((m) => m.messageId === messageId);
+      addVisitorMessage(title, {
+        messageId,
+        message: source?.type === "interactive" ? source.interactive?.body?.text : "",
+      });
+      const next = resolveNextNode({ edges, sourceHandle: id });
+      if (next?.target) void run(next.target, id);
+      else setInputConfig(null);
+    },
+    [messages, addVisitorMessage, edges, run, setInputConfig],
+  );
 
-  // Initialize submitRef
   useEffect(() => {
     submitRef.current = handleSend;
-  }, [handleSend]);
+  }, [handleSend, submitRef]);
 
-  // Scroll to bottom
+  /* ---------- Load or start the session ---------- */
   useEffect(() => {
-    endMessageAreaDivRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (!activeSessionId) return;
+    let cancelled = false;
+    (async () => {
+      setReady(false);
+      setMessages([]);
+      const session = await getSession(activeSessionId);
+      if (cancelled) return;
+      leadRef.current = (session?.lead as Lead) || EMPTY_LEAD;
+      leadIdRef.current = session?.leadId || null;
 
-    if (!sessionIdRef.current) return;
-    if (messages.length === 0) return;
+      if (session?.messages?.length) {
+        setMessages(session.messages);
+        setCurrentNodeId(session.currentNodeId || null);
+        const node = nodes.find((n) => n.id === session.currentNodeId);
+        const last = session.messages.at(-1);
+        // Resume where the visitor left off.
+        setInputConfig(
+          node?.data.type === "question" && last?.from !== "user"
+            ? { type: node.data.payload.question.inputType }
+            : null,
+        );
+        setReady(true);
+        return;
+      }
 
-    const timeout = setTimeout(() => {
-      updateSession(sessionIdRef.current!, {
-        currentNodeId,
-        messages,
-        updatedAt: Date.now(),
-      });
-    }, 300);
+      setReady(true);
+      if (theme.welcome) {
+        const welcome: TMessage = {
+          messageId: generateMessageId({ direction: "outbound", platform: "chatbot", type: "text" }),
+          from: "bot",
+          type: "text",
+          body: { text: theme.welcome },
+          status: "delivered",
+          direction: "outbound",
+          platform: "chatbot",
+          sentAt: Date.now(),
+        };
+        setMessages([welcome]);
+        void persist([welcome]);
+      }
 
-    return () => clearTimeout(timeout);
-  }, [messages]);
-
-  // Init session
-  useEffect(() => {
-    initSession();
+      if (config?.initiateChatbot === "action" || !nodes[0]) {
+        setAwaitingFirst(Boolean(nodes[0]));
+        setInputConfig({ type: "text" });
+        return;
+      }
+      void run(nodes[0].id);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Only when the conversation changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessionId]);
 
-  // Send lead to server
+  /* ---------- Save the conversation in this browser ---------- */
   useEffect(() => {
-    const payLoad = {
-      ...(leadId && { id: leadId }),
-      accountId: accountId,
-      source: { name: "chatbot" },
-    };
+    if (!activeSessionId || !ready || messages.length === 0) return;
+    const t = setTimeout(() => {
+      void updateSession(activeSessionId, { currentNodeId, messages, conversationId });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [messages, currentNodeId, activeSessionId, ready, conversationId]);
 
-    wsRef.current?.send({
-      event: leadId
-        ? WEBSOCKET_EVENTS["Chatbot Lead Updated"]
-        : WEBSOCKET_EVENTS["Chatbot Lead Created"],
-      data: {
-        ...payLoad,
-        ...lead,
-      },
+  /* ---------- Live connection (lead ids) ---------- */
+  useEffect(() => {
+    if (!accountId) return;
+    const ws = new WebSocketClient(
+      `${WEBSOCKET_URL}?accountId=${encodeURIComponent(accountId)}&visitorId=${encodeURIComponent(getVisitorId())}`,
+    );
+    wsRef.current = ws;
+    ws.connect((res) => {
+      if (res?.event !== WEBSOCKET_EVENTS["Chatbot Lead Created"]) return;
+      const created = res.data?.lead;
+      const mine = leadRef.current;
+      // The server tells every visitor of this account about new leads: keep only ours.
+      const isMine =
+        created &&
+        ((mine.email && created.email === mine.email) || (mine.phone && created.phone === mine.phone));
+      if (!isMine || leadIdRef.current) return;
+      leadIdRef.current = String(created._id || created.id);
+      if (activeSessionId) void updateSession(activeSessionId, { leadId: leadIdRef.current });
     });
+    return () => ws.close();
+  }, [accountId, activeSessionId]);
 
-    const updateLeadSession = async () => {
-      await updateSession(activeSessionId!, {
-        lead,
-      });
-    };
-
-    if (lead?.email || lead?.phone || lead?.name) {
-      updateLeadSession();
-    }
-  }, [lead]);
-
+  /* ---------- Keep the newest message in view ---------- */
   useEffect(() => {
-    const updateSessionForLeadId = async () => {
-      await updateSession(activeSessionId!, {
-        leadId: leadId,
-      });
-    };
-    if (leadId) {
-      updateSessionForLeadId();
-    }
-  }, [leadId]);
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: messages.length > 1 ? "smooth" : "auto" });
+  }, [messages, typing]);
+
+  // A reply button can be used until the visitor has answered after it.
+  const lastVisitorIndex = messages.map((m) => m.from).lastIndexOf("user");
+
+  // Tell the footer what we're waiting for when there's no question to type into.
+  const last = messages.at(-1);
+  const waitingChoice =
+    last?.from === "bot" &&
+    last.type === "interactive" &&
+    (last.interactive.type !== "button" || "buttons" in (last.interactive.action || {}));
+  useEffect(() => {
+    if (!ready || typing) setFlowStatus("busy");
+    else if (waitingChoice) setFlowStatus("choose");
+    else if (!inputConfig) setFlowStatus("ended");
+    else setFlowStatus("idle");
+  }, [ready, typing, waitingChoice, inputConfig, setFlowStatus]);
+  const chosen = useMemo(() => {
+    const map = new Map<string, string>();
+    messages.forEach((m) => {
+      if (m.from === "user" && m.context?.messageId && m.type === "text") map.set(m.context.messageId, m.body.text);
+    });
+    return map;
+  }, [messages]);
 
   return (
-    <div className=" overflow-y-auto hide-scrollbar rounded-t-lg shadow bg-white h-full">
-      {/* Messages */}
-      <div className="p-4 space-y-3">
-        {messages.length > 0 &&
-          messages.map((msg, idx) => (
-            <div className="space-y-2" key={idx}>
-              <ChatbotMessage
-                message={msg}
-                color={{
-                  userMessageColor: theme?.userMessageColor,
-                  messageColor: theme?.messageColor,
-                  backgroundColor: theme?.backgroundColor,
-                }}
-                onButtonClick={({ id, title, messageId }) =>
-                  handleButtonReply({ replyId: id, msg: title, messageId })
-                }
-              />
-            </div>
-          ))}
-
-        <div>{typingIndicator && <TypingIndicator />}</div>
-
-        <div ref={endMessageAreaDivRef} />
+    <div ref={scrollRef} className="kc-scroll kyra-chat-messages absolute inset-0 overflow-y-auto overflow-x-hidden">
+      <div className="flex min-h-full flex-col justify-end gap-3 px-3.5 py-4">
+        {messages.map((msg, idx) => {
+          const prev = messages[idx - 1];
+          const next = messages[idx + 1];
+          return (
+            <ChatbotMessage
+              key={msg.messageId || idx}
+              message={msg}
+              groupStart={!prev || prev.from !== msg.from}
+              groupEnd={!next || next.from !== msg.from}
+              locked={idx < lastVisitorIndex}
+              chosen={chosen.get(msg.messageId)}
+              onButtonClick={handleButtonReply}
+            />
+          );
+        })}
+        {typing && <TypingIndicator />}
       </div>
     </div>
   );

@@ -1,61 +1,40 @@
 "use client";
 
-import { useChatbotContext, View } from "@/context/ChatbotContext";
-import { HiChatAlt2, HiHome } from "react-icons/hi";
+import { House, MessagesSquare, type LucideIcon } from "lucide-react";
 
-interface Tab {
-  label: string;
-  value: View;
-  icon: React.ReactNode;
-}
+import { useChatbotContext, type View } from "@/context/ChatbotContext";
 
-const tabs: Tab[] = [
-  {
-    label: "Home",
-    value: "home",
-    icon: <HiHome size={18} />,
-  },
-
-  {
-    label: "Chat",
-    value: "chats",
-    icon: <HiChatAlt2 size={18} />,
-  },
+const tabs: { label: string; value: View; icon: LucideIcon }[] = [
+  { label: "Home", value: "home", icon: House },
+  { label: "Messages", value: "chats", icon: MessagesSquare },
 ];
 
 const ChatbotTabs = () => {
-  const { setView, chatbotData } = useChatbotContext();
-  const handleTabChange = (tab: View) => {
-    setView(tab);
-  };
-
-  const tabClass = (active: boolean) =>
-    `flex flex-col items-center justify-center gap-1 flex-1 py-2 text-xs font-medium transition-colors ${
-      active ? "text-green-600" : "text-gray-400"
-    }`;
+  const { view, setView } = useChatbotContext();
 
   return (
-    <div>
-      <div className="flex items-center justify-evenly bg-gray-100 rounded-2xl p-2">
-        {tabs?.map((tab) => (
+    <nav
+      aria-label="Chat sections"
+      className="kyra-chat-tabs flex shrink-0 border-t border-slate-200/80 bg-white px-2 pt-1.5"
+      style={{ paddingBottom: "max(6px, env(safe-area-inset-bottom))" }}
+    >
+      {tabs.map(({ label, value, icon: Icon }) => {
+        const active = view === value;
+        return (
           <button
-            key={tab?.value}
-            className="flex flex-col items-center justify-center cursor-pointer rounded-full"
-            onClick={() => handleTabChange(tab?.value)}
+            key={label}
+            type="button"
+            onClick={() => setView(value)}
+            aria-current={active ? "page" : undefined}
+            className="flex flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-xl py-1.5 text-[12px] font-medium transition hover:bg-slate-50"
+            style={{ color: active ? "var(--kc-main)" : "#94A3B8" }}
           >
-            <div
-              style={{
-                color: chatbotData?.theme?.backgroundColor || "#000000",
-              }}
-            >
-              {tab?.icon && tab?.icon}
-            </div>
-            <span className="text-sm text-gray-500">{tab?.label}</span>
+            <Icon className="size-5" strokeWidth={active ? 2.4 : 2} aria-hidden />
+            {label}
           </button>
-        ))}
-        {/* HOME TAB */}
-      </div>
-    </div>
+        );
+      })}
+    </nav>
   );
 };
 

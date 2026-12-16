@@ -1,155 +1,194 @@
 "use client";
-import { BASE_URL_API, COOKIES_STORAGE_KEY } from "@/constant/constant";
-import { TChatBotData } from "@/types/chat-bot.type";
-import { useEffect, useState } from "react";
-import { MdClose } from "react-icons/md";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { BASE_URL_API } from "@/constant/constant";
+import { useChatbotContext } from "@/context/ChatbotContext";
+import { isEmbedded, onHostMessage, postToHost } from "@/lib/bridge";
+import { loadFont, themeVars } from "@/lib/theme";
 import ChatbotButton from "./ChatbotButton";
 import ChatbotWindow from "./ChatbotWindow";
-import { useChatbotContext } from "@/context/ChatbotContext";
-import { useChatbotWebSocket } from "@/hooks/useChatbotWebSocket";
-import { CookieUtils } from "@/utils/cookie-storage.utils";
 
-// type TFlowElement = {
-//   id: string;
-//   type: "text" | "option";
-//   content: string;
-//   title?: string;
-//   choices?: string[];
-// };
-// export type TChatNode = {
-//   id: string;
-//   // type?: "chat";
-//   data: { label: string; value: "text" | "option"; elements: TFlowElement[] };
-// };
+/** Room around the launcher and window inside the iframe, so shadows and hover scale aren't clipped. */
+const PAD = 16;
+const GAP = 12;
+const WINDOW_W = 380;
+const WINDOW_H = 640;
+const CLOSE_MS = 220;
 
-// export type TChatEdge = {
-//   id: string;
-//   source: string;
-//   sourceHandle?: string;
-//   target: string;
-// };
-
-// export type TChatbotData = {
-//   name: string;
-//   flow: {
-//     nodes: TChatNode[];
-//     edges: TChatEdge[];
-//   };
-// };
+type Phase = "closed" | "open" | "closing";
 
 const ChatbotWidget = () => {
-  const [isOpen, setIsOpen] = useState(false);
-  const { setChatbotData, chatbotData } = useChatbotContext();
-  // const [chatNodes, setChatNodes] = useState<TChatbotNode[] | []>([]);
-  // const [chatEdges, setChatEdges] = useState<TChatbotEdge[] | []>([]);
-  const [chatbotConfig, setChatbotConfig] = useState({
-    accountId: "6a3795592aa62a7de316ce48",
-    chatbotId: "6a528c16cfbb60d27ebb047c",
-  });
+  const { setChatbotData, chatbotData, theme, accountId, chatbotId, setIds, setHost, fullscreen } =
+    useChatbotContext();
+  const [phase, setPhase] = useState<Phase>("closed");
+  const [failed, setFailed] = useState(false);
+  const launcherRef = useRef<HTMLDivElement>(null);
+  const [launcherBox, setLauncherBox] = useState({ width: 0, height: 0 });
 
-  const toggleChatbot = () => {
-    setIsOpen(!isOpen);
-  };
+  const active = Boolean(chatbotData) && chatbotData?.status !== false && !failed;
+  const isOpen = phase === "open";
 
-  const getChatbotData = async () => {
-    try {
-      const response = await fetch(
-        `${BASE_URL_API}/api/chatbot/${chatbotConfig?.accountId}/${chatbotConfig?.chatbotId}/flow`,
-      );
-      const data = await response.json();
-      setChatbotData(() => data?.result?.doc);
-    } catch (error) {
-      console.error("Error fetching chatbot data:", error);
-    }
-  };
-
-  const { isConnected } = useChatbotWebSocket({
-    visitorId: CookieUtils.getItem(COOKIES_STORAGE_KEY.VISITOR_ID) || "",
-    accountId: chatbotConfig?.accountId,
-    chatbotId: chatbotConfig?.chatbotId,
-  });
-
+  /* ---------- Connect to the page that embeds us ---------- */
   useEffect(() => {
-    // ✅ receive messages from the parent
-    const handleMessage = (event: MessageEvent) => {
-      // ✅ ignore all garbage messages
-      if (!event.data || typeof event.data !== "object") return;
+    // Ids come in the iframe URL (new loader) or in INIT (any loader).
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = { accountId: params.get("accountId") || "", chatbotId: params.get("chatbotId") || "" };
+    if (fromUrl.accountId && fromUrl.chatbotId) setIds(fromUrl);
+    if (!isEmbedded()) {
+      const mq = window.matchMedia("(max-width: 640px)");
+      const sync = () => setHost({ mobile: mq.matches, width: window.innerWidth, height: window.innerHeight });
+      sync();
+      mq.addEventListener("change", sync);
+      return () => mq.removeEventListener("change", sync);
+    }
 
-      // ✅ only process your type
-      if (event.data.type !== "CHATBOT_INIT") return;
+    const off = onHostMessage((msg) => {
+      if (msg.type === "INIT") {
+        const { accountId: a, chatbotId: c, ...host } = msg.payload;
+        if (a && c) setIds({ accountId: a, chatbotId: c });
+        setHost(host);
+      } else if (msg.type === "HOST") {
+        setHost(msg.payload);
+      } else if (msg.type === "COMMAND") {
+        const action = msg.payload.action;
+        setPhase((p) => {
+          const opening = action === "open" || (action === "toggle" && p !== "open");
+          return opening ? "open" : p === "open" ? "closing" : p;
+        });
+      }
+    });
+    postToHost("READY");
+    return off;
+  }, [setHost, setIds]);
 
-      const { chatbotId, accountId } = event.data.payload;
-      setChatbotConfig({ chatbotId, accountId });
+  /* ---------- Load the chatbot's settings and flow ---------- */
+  useEffect(() => {
+    if (!accountId || !chatbotId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${BASE_URL_API}/api/chatbot/${accountId}/${chatbotId}/flow`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!cancelled) setChatbotData(data?.result?.doc ?? null);
+        if (!cancelled && !data?.result?.doc) setFailed(true);
+      } catch (error) {
+        console.error("[Kyra chatbot] Could not load the chatbot:", error);
+        if (!cancelled) setFailed(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
     };
-
-    window.addEventListener("message", handleMessage);
-
-    // ✅ send the message to the parent
-    window.parent.postMessage(
-      {
-        type: "CHATBOT_INIT",
-        // payload: {
-        //   active: chatbotData?.status,
-        //   chatbotOpen: isOpen,
-        //   position: chatbotData?.theme?.widgetPosition,
-        // },
-      },
-      "*",
-    );
-
-    return () => window.removeEventListener("message", handleMessage);
-  }, []);
+  }, [accountId, chatbotId, setChatbotData]);
 
   useEffect(() => {
-    if (!chatbotConfig?.accountId && !chatbotConfig?.chatbotId) return;
-    getChatbotData();
-  }, [chatbotConfig]);
+    if (theme.font) loadFont(theme.font);
+  }, [theme.font]);
+
+  /* ---------- Open / close ---------- */
+  const close = useCallback(() => setPhase((p) => (p === "open" ? "closing" : p)), []);
+  const toggle = useCallback(() => setPhase((p) => (p === "open" ? "closing" : "open")), []);
 
   useEffect(() => {
-    if (chatbotData) {
-      window.parent.postMessage(
-        {
-          type: "CHATBOT_READY",
-          payload: {
-            active: chatbotData?.status,
-            chatbotOpen: isOpen,
-            position: chatbotData?.theme?.widgetPosition,
-          },
-        },
-        "*",
-      );
+    if (phase !== "closing") return;
+    const t = setTimeout(() => setPhase("closed"), theme.animation === "none" ? 0 : CLOSE_MS);
+    return () => clearTimeout(t);
+  }, [phase, theme.animation]);
+
+  // Escape closes the chat.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, close]);
+
+  // Dashboard → Behaviour → "Open the chat by itself", once per visit.
+  useEffect(() => {
+    const seconds = (chatbotData?.config as { autoOpenAfterSeconds?: number | null } | undefined)?.autoOpenAfterSeconds;
+    if (!active || seconds == null || seconds < 0) return;
+    const key = `kc-auto-opened-${chatbotId}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+    } catch {
+      /* storage blocked */
     }
-  }, [chatbotData, isOpen]);
+    const t = setTimeout(() => {
+      setPhase((p) => (p === "closed" ? "open" : p));
+      try {
+        sessionStorage.setItem(key, "1");
+      } catch {
+        /* storage blocked */
+      }
+    }, seconds * 1000);
+    return () => clearTimeout(t);
+  }, [active, chatbotData, chatbotId]);
+
+  /* ---------- Tell the page how much room we need ---------- */
+  useLayoutEffect(() => {
+    const el = launcherRef.current;
+    if (!el) return;
+    const measure = () => setLauncherBox({ width: Math.ceil(el.offsetWidth), height: Math.ceil(el.offsetHeight) });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active, phase, theme.showLauncher]);
+
+  useEffect(() => {
+    if (!chatbotData && !failed) return; // still loading: stay hidden
+    const launcherH = theme.showLauncher ? theme.launcherSize : 0;
+    postToHost("LAYOUT", {
+      state: !active ? "hidden" : phase === "closed" ? (theme.showLauncher ? "closed" : "hidden") : "open",
+      position: theme.position,
+      closed: { width: launcherBox.width + PAD * 2, height: launcherBox.height + PAD * 2 },
+      open: {
+        width: WINDOW_W + PAD * 2,
+        height: WINDOW_H + (launcherH ? launcherH + GAP : 0) + PAD * 2,
+      },
+    });
+  }, [active, chatbotData, failed, phase, launcherBox, theme.showLauncher, theme.launcherSize, theme.position]);
+
+  if (!active) return null;
+
+  const top = theme.position.startsWith("top");
+  const left = theme.position.endsWith("left");
+  const showWindow = phase !== "closed";
+  const showLauncher = theme.showLauncher && !(fullscreen && showWindow);
 
   return (
-    <div className="sm:fixed bottom-3 right-3 ">
-      {isOpen && (
+    <div
+      className="kc-root fixed inset-0 flex"
+      style={{
+        ...themeVars(theme),
+        padding: fullscreen && showWindow ? 0 : PAD,
+        gap: GAP,
+        flexDirection: top ? "column-reverse" : "column",
+        alignItems: left ? "flex-start" : "flex-end",
+        justifyContent: "flex-end",
+        ["--kc-origin" as string]: `${top ? "top" : "bottom"} ${left ? "left" : "right"}`,
+        ["--kc-slide" as string]: top ? "-16px" : "16px",
+        ["--kc-label-x" as string]: left ? "-8px" : "8px",
+      }}
+    >
+      {theme.customCSS && <style>{theme.customCSS}</style>}
+
+      {showWindow && (
         <ChatbotWindow
-          onClose={toggleChatbot}
-          chatbotData={chatbotData}
-          accountId={chatbotConfig?.accountId}
-          chatbotId={chatbotConfig?.chatbotId}
+          state={phase === "closing" ? "closing" : "open"}
+          animation={theme.animation}
+          onClose={close}
+          fullscreen={fullscreen}
+          maxHeight={WINDOW_H}
+          width={WINDOW_W}
         />
       )}
 
-      {!isOpen && (
-        <ChatbotButton
-          onClose={toggleChatbot}
-          backgroundColor={chatbotData?.theme?.borderColor}
-        />
-      )}
-
-      {isOpen && (
-        <div className="sm:flex hidden justify-end">
-          <button
-            style={{
-              backgroundColor: chatbotData?.theme?.backgroundColor || "#fefefe",
-            }}
-            onClick={toggleChatbot}
-            className="size-14 flex rounded-full justify-center items-center cursor-pointer shadow-xl p-0.5 transition-all duration-300 bg-gray-500 hover:scale-105 hover:shadow-2xl relative"
-          >
-            <MdClose size={26} color="white" />
-          </button>{" "}
+      {showLauncher && (
+        <div ref={launcherRef} className="shrink-0">
+          <ChatbotButton open={isOpen} onClick={toggle} align={left ? "left" : "right"} />
         </div>
       )}
     </div>

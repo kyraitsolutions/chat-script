@@ -2,11 +2,13 @@ import { Lead } from "@/components/chatbot/ChatbotMain";
 import { CHATBOT_DB } from "@/constant/constant";
 import { TMessage } from "@/types/message.type";
 
-const TWO_DAYS = 10 * 1000;
+const TWO_DAYS = 2 * 24 * 60 * 60 * 1000;
 
 export type ChatSession = {
   sessionId: string;
   chatbotId: string;
+  /** The inbox conversation these messages are saved to. */
+  conversationId?: string | null;
   messages?: TMessage[];
   currentNodeId?: string | null;
   leadId?: string | null;

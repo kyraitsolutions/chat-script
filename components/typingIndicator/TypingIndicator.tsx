@@ -1,33 +1,21 @@
-import { Bot } from "lucide-react";
+"use client";
 
-type TypingIndicatorProps = {
-  text?: string;
-  className?: string;
-};
+import { useChatbotContext } from "@/context/ChatbotContext";
+import BotAvatar from "../chatbot/BotAvatar";
 
-const TypingIndicator = ({
-  text = "Typing",
-  className = "",
-}: TypingIndicatorProps) => {
+/** "Typing…" dots shown while the bot prepares its reply. */
+const TypingIndicator = () => {
+  const { theme } = useChatbotContext();
   return (
-    <div className={`flex gap-2 items-end ${className}`}>
-      {/* Avatar */}
-      <div className="size-5 rounded-full bg-linear-to-br from-violet-500 to-indigo-600 flex items-center justify-center shrink-0 shadow-md">
-        <Bot size={12} className=" text-white" />
-      </div>
-
-      {/* Bubble */}
-      <div className="bg-white border border-gray-200 shadow-sm rounded-2xl rounded-tl-md px-4 py-3 max-w-fit">
-        <div className="flex items-center gap-1.5">
-          {/* <span className="text-sm text-gray-500 font-medium">{text}</span> */}
-
-          {/* Dots */}
-          <div className="flex items-center gap-1">
-            <span className="size-1.5 rounded-full bg-gray-400 animate-bounce [animation-delay:0ms]" />
-            <span className="size-1.5 rounded-full bg-gray-400 animate-bounce [animation-delay:150ms]" />
-            <span className="size-1.5 rounded-full bg-gray-400 animate-bounce [animation-delay:300ms]" />
-          </div>
-        </div>
+    <div className="kc-msg-in flex items-end gap-2" role="status" aria-label="Typing">
+      {theme.showAvatar && <BotAvatar size={26} />}
+      <div
+        className="flex items-center gap-1 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.06),0_0_0_1px_rgba(15,23,42,0.05)]"
+        style={{ borderRadius: "var(--kc-radius)", borderBottomLeftRadius: 6 }}
+      >
+        {[0, 160, 320].map((d) => (
+          <span key={d} className="kc-dot size-1.5 rounded-full bg-slate-400" style={{ animationDelay: `${d}ms` }} />
+        ))}
       </div>
     </div>
   );

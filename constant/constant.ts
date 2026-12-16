@@ -1,11 +1,9 @@
-// export const BASE_URL_API = "http://localhost:3000";
-// export const WEBSOCKET_URL = "ws://localhost:3000";
-
-export const BASE_URL_API = "https://api.kyraitsolutions.com";
-export const WEBSOCKET_URL = "wss://api.kyraitsolutions.com";
-
-// export const BASE_URL_API = "https://chat.kyracr";
-// export const WEBSOCKET_URL = "ws://localhost:3000";
+/**
+ * Kyra API. Production is api.v1.kyraitsolutions.com (the old api.kyraitsolutions.com no longer answers).
+ * For local work set NEXT_PUBLIC_API_URL (and NEXT_PUBLIC_WS_URL) in .env.local, e.g. http://localhost:5000.
+ */
+export const BASE_URL_API = (process.env.NEXT_PUBLIC_API_URL || "https://api.v1.kyraitsolutions.com").replace(/\/+$/, "");
+export const WEBSOCKET_URL = (process.env.NEXT_PUBLIC_WS_URL || BASE_URL_API.replace(/^http/, "ws")).replace(/\/+$/, "");
 
 export const VISITOR_INIT_COOLDOWN = 2 * 60 * 1000;
 
