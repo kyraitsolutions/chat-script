@@ -13,7 +13,7 @@ import ChatbotWindow from "./ChatbotWindow";
 const PAD = 16;
 const GAP = 12;
 const WINDOW_W = 380;
-const WINDOW_H = 640;
+const WINDOW_H = 540; // chat window height on desktop (phones get the full screen)
 const CLOSE_MS = 220;
 
 type Phase = "closed" | "open" | "closing";
