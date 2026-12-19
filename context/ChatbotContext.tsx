@@ -1,5 +1,6 @@
 "use client";
 
+import { track } from "@/lib/analytics";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 
 import type { HostInfo } from "@/lib/bridge";
@@ -75,6 +76,7 @@ export const ChatbotProvider = ({ children }: Readonly<{ children: React.ReactNo
   const startConversation = useCallback(async () => {
     if (starting || !ids.accountId || !ids.chatbotId) return;
     setStarting(true);
+    track("start");
     try {
       const response = await initConversation({
         accountId: ids.accountId,

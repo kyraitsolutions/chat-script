@@ -4,7 +4,7 @@ import { CalendarDays, Hand, Loader2, Mail, Phone, Plus, SendHorizontal } from "
 import React, { useEffect, useRef, useState } from "react";
 
 import { useChatbotContext } from "@/context/ChatbotContext";
-import DatePicker from "../ui/DatePicker/DatePicker";
+import ChatDatePicker from "./ChatDatePicker";
 
 type ChatbotFooterProps = {
   onSend: (message: string) => void;
@@ -95,7 +95,7 @@ const ChatbotFooter: React.FC<ChatbotFooterProps> = ({ onSend }) => {
   const Icon = type === "email" ? Mail : type === "phone" ? Phone : type === "date" || type === "date-range" ? CalendarDays : null;
 
   return (
-    <div className="kyra-chat-input shrink-0 border-t border-slate-200/80 bg-white px-3 pt-2.5" style={{ paddingBottom: "max(10px, env(safe-area-inset-bottom))" }}>
+    <div className="kyra-chat-input relative shrink-0 border-t border-slate-200/80 bg-white px-3 pt-2.5" style={{ paddingBottom: "max(10px, env(safe-area-inset-bottom))" }}>
       <form
         className="flex items-end gap-2"
         onSubmit={(e) => {
@@ -111,28 +111,22 @@ const ChatbotFooter: React.FC<ChatbotFooterProps> = ({ onSend }) => {
           {Icon && <Icon className="size-4 shrink-0 text-slate-400" aria-hidden />}
 
           {type === "date" || type === "date-range" ? (
-            <div className="min-w-0 flex-1 [&_button]:w-full">
-              {type === "date" ? (
-                <DatePicker
-                  key={pickerKey}
-                  onChange={(date) => date && setInput(date.toLocaleDateString("en-GB"))}
-                  disablePast
-                  placeholder="Pick a date"
-                />
-              ) : (
-                <DatePicker
-                  key={pickerKey}
-                  mode="range"
-                  onChange={(range) => {
-                    if (!range.from) return;
-                    const from = range.from.toLocaleDateString("en-GB");
-                    setInput(range.to ? `${from} - ${range.to.toLocaleDateString("en-GB")}` : from);
-                  }}
-                  disablePast
-                  placeholder="Pick dates"
-                />
-              )}
-            </div>
+            type === "date" ? (
+              <ChatDatePicker
+                key={pickerKey}
+                onChange={(date) => setInput(date ? date.toLocaleDateString("en-GB") : "")}
+              />
+            ) : (
+              <ChatDatePicker
+                key={pickerKey}
+                mode="range"
+                onChange={(range) => {
+                  if (!range.from) return setInput("");
+                  const from = range.from.toLocaleDateString("en-GB");
+                  setInput(range.to ? `${from} - ${range.to.toLocaleDateString("en-GB")}` : from);
+                }}
+              />
+            )
           ) : type === "email" || type === "phone" ? (
             <input
               ref={fieldRef}

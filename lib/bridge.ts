@@ -34,6 +34,11 @@ export function postToHost(
   payload: { state: LayoutState; position: string; closed?: Size; open?: Size },
 ): void;
 export function postToHost(type: "OPEN_URL", payload: { url: string }): void;
+export function postToHost(type: "ANALYTICS", payload: { gtmId: string; ga4Id: string }): void;
+export function postToHost(
+  type: "TRACK",
+  payload: { event: string; params: Record<string, string | number> },
+): void;
 export function postToHost(type: string, payload: object = {}) {
   if (!isEmbedded()) return;
   window.parent.postMessage({ source: "kyra-chatbot", type, payload }, hostOrigin);

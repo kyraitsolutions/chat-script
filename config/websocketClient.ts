@@ -1,54 +1,56 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- server events are loosely typed JSON */
+type WsEvent = { event?: string; data?: any };
+
+/**
+ * Live connection to the Kyra API. Reconnects with a growing delay (3s → 60s max), so a
+ * server restart doesn't make every open chat retry every few seconds.
+ */
 class WebSocketClient {
   private socket: WebSocket | null = null;
   private url: string;
-  private reconnectInterval = 3000;
+  private retryMs = 3000;
   private shouldReconnect = true;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Sent while not connected (e.g. a lead): delivered as soon as the connection opens. */
+  private queue: string[] = [];
 
   constructor(url: string) {
     this.url = url;
   }
 
-  connect(onMessage: (data: any) => void) {
+  connect(onMessage: (data: WsEvent) => void) {
+    if (!this.shouldReconnect) return;
     this.socket = new WebSocket(this.url);
 
     this.socket.onopen = () => {
-      console.log("WebSocket connected 🚀");
+      this.retryMs = 3000;
+      this.queue.splice(0).forEach((msg) => this.socket?.send(msg));
     };
 
     this.socket.onmessage = (event) => {
       try {
-        const parsed = JSON.parse(event.data);
-        onMessage(parsed);
-      } catch (error) {
-        console.error("Invalid WS JSON:", event.data);
+        onMessage(JSON.parse(event.data));
+      } catch {
+        /* not JSON: ignore */
       }
     };
 
     this.socket.onclose = () => {
-      console.log("WebSocket closed");
-      if (this.shouldReconnect) {
-        setTimeout(() => {
-          console.log("Reconnecting WebSocket...");
-          this.connect(onMessage);
-        }, this.reconnectInterval);
-      }
-    };
-
-    this.socket.onerror = (err) => {
-      console.error("WebSocket error:", err);
+      if (!this.shouldReconnect) return;
+      this.timer = setTimeout(() => this.connect(onMessage), this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 2, 60000);
     };
   }
 
-  send(payload: any) {
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify(payload));
-    } else {
-      console.warn("WebSocket not connected — cannot send");
-    }
+  send(payload: Record<string, unknown>) {
+    const msg = JSON.stringify(payload);
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) this.socket.send(msg);
+    else if (this.queue.length < 20) this.queue.push(msg);
   }
 
   close() {
     this.shouldReconnect = false;
+    if (this.timer) clearTimeout(this.timer);
     this.socket?.close();
   }
 }

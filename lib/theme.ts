@@ -30,6 +30,8 @@ export type WidgetTheme = {
   greeting: string;
   greetingSub: string;
   welcome: string;
+  /** Dashboard → Messages → "At the end of the chat". */
+  thanks: string;
 };
 
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
@@ -92,6 +94,7 @@ export function resolveTheme(data: TChatBotData | null): WidgetTheme {
     greeting: online?.content?.trim() || "Hi there 👋",
     greetingSub: online?.subHeading?.trim() || "How can we help you today?",
     welcome: conv.showWelcomeMessage === false ? "" : String(conv.welcomeMessage || "").trim(),
+    thanks: String(conv.thankyouMessage || "").trim(),
   };
 }
 

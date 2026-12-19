@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import WebSocketClient from "@/config/websocketClient";
 import { WEBSOCKET_EVENTS, WEBSOCKET_URL } from "@/constant/constant";
 import { useChatbotContext } from "@/context/ChatbotContext";
+import { track } from "@/lib/analytics";
 import { getVisitorId } from "@/lib/visitor";
 import { TChatBotData, TChatbotEdge, TChatbotNode } from "@/types/chat-bot.type";
 import { TMessage } from "@/types/message.type";
@@ -48,6 +49,11 @@ const ChatbotMain: React.FC<ChatbotMainProps> = ({ submitRef, nodes, edges, acco
   const [awaitingFirst, setAwaitingFirst] = useState(false);
   const leadRef = useRef<Lead>(EMPTY_LEAD);
   const leadIdRef = useRef<string | null>(null);
+  /** The end-of-chat message is sent once per conversation. */
+  const thankedRef = useRef(false);
+  /** Analytics: "lead" and "end" once per conversation. */
+  const leadTrackedRef = useRef(false);
+  const endTrackedRef = useRef(false);
 
   const flowOptions = useMemo(
     () => ({ showTyping: theme.showTyping, replyDelayMs: theme.replyDelayMs }),
@@ -112,6 +118,11 @@ const ChatbotMain: React.FC<ChatbotMainProps> = ({ submitRef, nodes, edges, acco
     const lead = leadRef.current;
     const identifies = Boolean(lead.name || lead.email || lead.phone);
     if (!identifies) return; // wait until we know who they are
+    if (!leadTrackedRef.current) {
+      leadTrackedRef.current = true;
+      // Which details were given, never the details themselves.
+      track("lead", { fields: (["name", "email", "phone"] as const).filter((k) => lead[k]).join(",") });
+    }
     const id = leadIdRef.current;
     wsRef.current?.send({
       event: id ? WEBSOCKET_EVENTS["Chatbot Lead Updated"] : WEBSOCKET_EVENTS["Chatbot Lead Created"],
@@ -142,6 +153,7 @@ const ChatbotMain: React.FC<ChatbotMainProps> = ({ submitRef, nodes, edges, acco
       const text = msg.trim();
       if (!text) return;
       addVisitorMessage(text);
+      track("message", { input: inputConfig?.type || "text" });
 
       if (awaitingFirst) {
         setAwaitingFirst(false);
@@ -155,12 +167,13 @@ const ChatbotMain: React.FC<ChatbotMainProps> = ({ submitRef, nodes, edges, acco
       if (next?.target) void run(next.target);
       else setInputConfig(null);
     },
-    [addVisitorMessage, awaitingFirst, nodes, run, setInputConfig, currentNodeId, recordAnswer, edges],
+    [addVisitorMessage, awaitingFirst, nodes, run, setInputConfig, currentNodeId, recordAnswer, edges, inputConfig],
   );
 
   const handleButtonReply = useCallback(
     ({ id, title, messageId }: { id: string; title: string; messageId: string }) => {
       if (!id) return;
+      track("option", { option: title.slice(0, 100) });
       const source = messages.find((m) => m.messageId === messageId);
       addVisitorMessage(title, {
         messageId,
@@ -188,6 +201,9 @@ const ChatbotMain: React.FC<ChatbotMainProps> = ({ submitRef, nodes, edges, acco
       if (cancelled) return;
       leadRef.current = (session?.lead as Lead) || EMPTY_LEAD;
       leadIdRef.current = session?.leadId || null;
+      thankedRef.current = Boolean(session?.messages?.length); // resumed chats aren't thanked again
+      endTrackedRef.current = thankedRef.current;
+      leadTrackedRef.current = Boolean(session?.lead && ((session.lead as Lead).email || (session.lead as Lead).phone || (session.lead as Lead).name));
 
       if (session?.messages?.length) {
         setMessages(session.messages);
@@ -281,12 +297,36 @@ const ChatbotMain: React.FC<ChatbotMainProps> = ({ submitRef, nodes, edges, acco
     last?.from === "bot" &&
     last.type === "interactive" &&
     (last.interactive.type !== "button" || "buttons" in (last.interactive.action || {}));
+  const ended = ready && !typing && !waitingChoice && !inputConfig;
   useEffect(() => {
     if (!ready || typing) setFlowStatus("busy");
     else if (waitingChoice) setFlowStatus("choose");
     else if (!inputConfig) setFlowStatus("ended");
     else setFlowStatus("idle");
   }, [ready, typing, waitingChoice, inputConfig, setFlowStatus]);
+
+  // Dashboard → Messages → "At the end of the chat": once the flow is done and the visitor took part.
+  useEffect(() => {
+    if (!ended || !messages.some((m) => m.from === "user")) return;
+    if (!endTrackedRef.current) {
+      endTrackedRef.current = true;
+      track("end", { messages: messages.length });
+    }
+    if (thankedRef.current || !theme.thanks) return;
+    thankedRef.current = true;
+    const thanks: TMessage = {
+      messageId: generateMessageId({ direction: "outbound", platform: "chatbot", type: "text" }),
+      from: "bot",
+      type: "text",
+      body: { text: theme.thanks },
+      status: "delivered",
+      direction: "outbound",
+      platform: "chatbot",
+      sentAt: Date.now(),
+    };
+    setMessages((prev) => [...prev, thanks]);
+    void persist([thanks]);
+  }, [ended, messages, theme.thanks, persist]);
   const chosen = useMemo(() => {
     const map = new Map<string, string>();
     messages.forEach((m) => {

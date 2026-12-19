@@ -151,6 +151,56 @@
     set("top", (top ? box.top + EDGE : box.top + box.height - h - EDGE) + "px");
   }
 
+  /* ---------- Analytics (dashboard → Chatbots → Tracking) ----------
+   * Chat events go into this page's dataLayer (Google Tag Manager) and gtag (GA4), so they
+   * count on the website's own analytics. Ids are checked strictly: only Google's tag is ever loaded. */
+  function addScript(src) {
+    var el = document.createElement("script");
+    el.async = true;
+    el.src = src;
+    (document.head || document.documentElement).appendChild(el);
+  }
+
+  function hasTag(id, path) {
+    return (
+      (window.google_tag_manager && window.google_tag_manager[id]) ||
+      document.querySelector('script[src*="' + path + "?id=" + id + '"]')
+    );
+  }
+
+  function loadTags(p) {
+    var gtm = /^GTM-[A-Z0-9]{4,12}$/.test(p.gtmId || "") ? p.gtmId : "";
+    var ga4 = /^G-[A-Z0-9]{4,15}$/.test(p.ga4Id || "") ? p.ga4Id : "";
+    window.dataLayer = window.dataLayer || [];
+    if (gtm && !hasTag(gtm, "gtm.js")) {
+      window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
+      addScript("https://www.googletagmanager.com/gtm.js?id=" + gtm);
+    }
+    if (ga4 && !hasTag(ga4, "gtag/js")) {
+      if (typeof window.gtag !== "function") {
+        window.gtag = function () {
+          window.dataLayer.push(arguments);
+        };
+        window.gtag("js", new Date());
+      }
+      window.gtag("config", ga4);
+      addScript("https://www.googletagmanager.com/gtag/js?id=" + ga4);
+    }
+  }
+
+  function trackEvent(p) {
+    var name = String(p.event || "");
+    if (!/^kyra_chat_[a-z_]{2,20}$/.test(name)) return;
+    var params = {};
+    var raw = p.params || {};
+    Object.keys(raw).forEach(function (k) {
+      if (typeof raw[k] === "string" || typeof raw[k] === "number") params[k] = raw[k];
+    });
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push(Object.assign({ event: name }, params));
+    if (typeof window.gtag === "function") window.gtag("event", name, params);
+  }
+
   function onMessage(event) {
     if (!frame || event.source !== frame.contentWindow || event.origin !== appOrigin) return;
     var data = event.data;
@@ -173,6 +223,12 @@
         if (p.state) state = p.state;
         layout();
         break;
+      case "ANALYTICS":
+        loadTags(p);
+        break;
+      case "TRACK":
+        trackEvent(p);
+        break;
       case "OPEN_URL":
         // Links from the chat open in a new tab of the visitor's browser.
         if (/^https?:\/\//i.test(String(p.url || ""))) window.open(p.url, "_blank", "noopener");
@@ -190,7 +246,10 @@
 
   function command(action) {
     if (ready) post("COMMAND", { action: action });
-    else pending.push(action);
+    else {
+      pending.push(action);
+      mount(); // the site wants the chat now: don't wait for idle time
+    }
   }
 
   function mount() {
@@ -237,6 +296,15 @@
     toggle: function () { command("toggle"); },
   };
 
-  if (document.body) mount();
-  else document.addEventListener("DOMContentLoaded", mount);
+  // Start the chat only once the website has finished loading and the browser is idle,
+  // so the chat never competes with the site's own content (LCP) or blocks its first paint.
+  var scheduled = false;
+  function scheduleMount() {
+    if (scheduled) return;
+    scheduled = true;
+    if (window.requestIdleCallback) window.requestIdleCallback(mount, { timeout: 2000 });
+    else setTimeout(mount, 200);
+  }
+  if (document.readyState === "complete") scheduleMount();
+  else window.addEventListener("load", scheduleMount);
 })();

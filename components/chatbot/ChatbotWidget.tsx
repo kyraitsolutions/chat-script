@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import { BASE_URL_API } from "@/constant/constant";
 import { useChatbotContext } from "@/context/ChatbotContext";
+import { configureTracking, track } from "@/lib/analytics";
 import { isEmbedded, onHostMessage, postToHost } from "@/lib/bridge";
 import { loadFont, themeVars } from "@/lib/theme";
 import ChatbotButton from "./ChatbotButton";
@@ -72,6 +73,7 @@ const ChatbotWidget = () => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (!cancelled) setChatbotData(data?.result?.doc ?? null);
+        if (!cancelled && data?.result?.doc) configureTracking(data.result.doc, chatbotId);
         if (!cancelled && !data?.result?.doc) setFailed(true);
       } catch (error) {
         console.error("[Kyra chatbot] Could not load the chatbot:", error);
@@ -88,6 +90,14 @@ const ChatbotWidget = () => {
   }, [theme.font]);
 
   /* ---------- Open / close ---------- */
+  // Analytics: one event per open and per close.
+  const lastPhase = useRef<Phase>("closed");
+  useEffect(() => {
+    if (phase === "open" && lastPhase.current !== "open") track("open");
+    if (phase === "closing" && lastPhase.current === "open") track("close");
+    lastPhase.current = phase;
+  }, [phase]);
+
   const close = useCallback(() => setPhase((p) => (p === "open" ? "closing" : p)), []);
   const toggle = useCallback(() => setPhase((p) => (p === "open" ? "closing" : "open")), []);
 
