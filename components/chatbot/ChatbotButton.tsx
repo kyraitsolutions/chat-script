@@ -26,7 +26,7 @@ const ChatbotButton = ({ open, onClick, align }: ChatbotButtonProps) => {
           aria-hidden={open}
           // Keeps its room while the chat is open so the frame doesn't jump when it closes.
           style={{ visibility: open ? "hidden" : "visible", color: "#1F2937" }}
-          className="kc-label-in kyra-chat-launcher-label max-w-[220px] cursor-pointer truncate rounded-full bg-white px-4 py-2 text-[13px] font-medium shadow-[0_6px_24px_rgba(15,23,42,0.14),0_0_0_1px_rgba(15,23,42,0.06)] transition-transform hover:-translate-y-0.5"
+          className="kc-label-in kyra-chat-launcher-label max-w-[220px] cursor-pointer truncate rounded-full bg-white px-4 py-2 text-[13px] font-medium shadow-[0_0_0_1px_rgba(15,23,42,0.10)] transition-transform hover:-translate-y-0.5"
         >
           {theme.launcherLabel}
         </button>
@@ -37,7 +37,7 @@ const ChatbotButton = ({ open, onClick, align }: ChatbotButtonProps) => {
         onClick={onClick}
         aria-label={open ? "Close chat" : "Open chat"}
         aria-expanded={open}
-        className="kc-launcher kc-launcher-in kyra-chat-launcher relative shrink-0 cursor-pointer rounded-full shadow-[0_8px_24px_rgba(15,23,42,0.22)] outline-none focus-visible:ring-4 focus-visible:ring-black/20"
+        className="kc-launcher kc-launcher-in kyra-chat-launcher relative shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-4 focus-visible:ring-black/20"
         style={{ width: size, height: size, backgroundColor: "var(--kc-main)", color: "var(--kc-on-main)" }}
       >
         <span className="kc-launcher-icon" data-on={!open}>
